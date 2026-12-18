@@ -1,0 +1,3 @@
+fn compute(i: f32, value: f32) -> f32 {
+    return sqrt(value) + i * 0.5;
+}

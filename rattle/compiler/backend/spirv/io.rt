@@ -1,0 +1,11 @@
+// Standalone filter. Keep the input and output binary-safe on both hosts.
+unsafe extern "C" {
+    fn calloc(count: usize,size: usize) -> *mut u8;
+    fn free(data: *mut u8);
+    fn fopen(name: *const u8,mode: *const u8) -> usize;
+    fn fclose(file: usize) -> i32;
+    fn fread(data: *mut u8,size: usize,count: usize,file: usize) -> usize;
+    fn fwrite(data: *const u8,size: usize,count: usize,file: usize) -> usize;
+}
+fn allocate_bytes(size: usize) -> *mut u8 { unsafe { return calloc(1,size); } }
+fn free_bytes(data: *mut u8) { unsafe { free(data); } }

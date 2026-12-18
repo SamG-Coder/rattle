@@ -1,0 +1,561 @@
+// Rattle GPU target. The caller supplies zeroed allocation and deallocation.
+// Keep declarations separate so all constants precede OpFunction.
+#[derive(Clone, Copy)]
+pub struct GpuCode { words: *mut u32, count: usize, error: usize, stage: u32, floating: bool }
+
+#[derive(Clone, Copy)]
+struct GpuVar { start: usize, length: usize, id: u32 }
+
+#[derive(Clone, Copy)]
+struct GpuParser {
+    text: *const u8, at: usize, length: usize, stage: u32, failed: bool, floating: bool,
+    symbols: *mut GpuVar, used: usize, next: u32,
+    words: *mut u32, head: usize, body: usize, function: bool,
+}
+
+fn gpu_word(p: *mut GpuParser,n: u32) {
+    unsafe {
+        if (*p).head >= 4096 || (*p).body >= 16384 { (*p).failed = true; return; }
+        if (*p).function {
+            *(*p).words.add((*p).body) = n;
+            (*p).body += 1;
+        } else {
+            *(*p).words.add((*p).head) = n;
+            (*p).head += 1;
+        }
+    }
+}
+
+fn gpu_id(p: *mut GpuParser) -> u32 {
+    unsafe { (*p).next += 1; return (*p).next; }
+}
+
+fn gpu_op1(p: *mut GpuParser,opcode: u32) {
+    gpu_word(p,(1 << 16) | opcode);
+}
+
+fn gpu_op2(p: *mut GpuParser,opcode: u32, v0: u32) {
+    gpu_word(p,(2 << 16) | opcode);
+    gpu_word(p,v0);
+}
+
+fn gpu_op3(p: *mut GpuParser,opcode: u32, v0: u32, v1: u32) {
+    gpu_word(p,(3 << 16) | opcode);
+    gpu_word(p,v0);
+    gpu_word(p,v1);
+}
+
+fn gpu_op4(p: *mut GpuParser,opcode: u32, v0: u32, v1: u32, v2: u32) {
+    gpu_word(p,(4 << 16) | opcode);
+    gpu_word(p,v0);
+    gpu_word(p,v1);
+    gpu_word(p,v2);
+}
+
+fn gpu_op5(p: *mut GpuParser,opcode: u32, v0: u32, v1: u32, v2: u32, v3: u32) {
+    gpu_word(p,(5 << 16) | opcode);
+    gpu_word(p,v0);
+    gpu_word(p,v1);
+    gpu_word(p,v2);
+    gpu_word(p,v3);
+}
+
+fn gpu_op6(p: *mut GpuParser,opcode: u32, v0: u32, v1: u32, v2: u32, v3: u32, v4: u32) {
+    gpu_word(p,(6 << 16) | opcode);
+    gpu_word(p,v0);
+    gpu_word(p,v1);
+    gpu_word(p,v2);
+    gpu_word(p,v3);
+    gpu_word(p,v4);
+}
+
+fn gpu_op7(p: *mut GpuParser,opcode: u32, v0: u32, v1: u32, v2: u32, v3: u32, v4: u32, v5: u32) {
+    gpu_word(p,(7 << 16) | opcode);
+    gpu_word(p,v0);
+    gpu_word(p,v1);
+    gpu_word(p,v2);
+    gpu_word(p,v3);
+    gpu_word(p,v4);
+    gpu_word(p,v5);
+}
+
+fn gpu_op9(p: *mut GpuParser,opcode: u32, v0: u32, v1: u32, v2: u32, v3: u32, v4: u32, v5: u32, v6: u32, v7: u32) {
+    gpu_word(p,(9 << 16) | opcode);
+    gpu_word(p,v0);
+    gpu_word(p,v1);
+    gpu_word(p,v2);
+    gpu_word(p,v3);
+    gpu_word(p,v4);
+    gpu_word(p,v5);
+    gpu_word(p,v6);
+    gpu_word(p,v7);
+}
+
+fn gpu_op11(p: *mut GpuParser,opcode: u32, v0: u32, v1: u32, v2: u32, v3: u32, v4: u32, v5: u32, v6: u32, v7: u32, v8: u32, v9: u32) {
+    gpu_word(p,(11 << 16) | opcode);
+    gpu_word(p,v0);
+    gpu_word(p,v1);
+    gpu_word(p,v2);
+    gpu_word(p,v3);
+    gpu_word(p,v4);
+    gpu_word(p,v5);
+    gpu_word(p,v6);
+    gpu_word(p,v7);
+    gpu_word(p,v8);
+    gpu_word(p,v9);
+}
+
+fn gpu_preamble(p: *mut GpuParser,stage: u32) {
+    gpu_word(p,0x07230203);
+    gpu_word(p,0x00010000);
+    gpu_word(p,0);
+    gpu_word(p,0);
+    gpu_word(p,0);
+    gpu_op2(p,17,1);
+    // SPIR-V extended instructions for scalar math.
+    let mut fp = false;
+    unsafe { fp = (*p).floating; }
+    if fp { gpu_op6(p,11,42,0x4c534c47,0x6474732e,0x3035342e,0); }
+    gpu_op3(p,14,0,1);
+    // Stage numbers follow SPIR-V execution models. Entry name is main.
+    if stage == 5 {
+        gpu_op6(p,15,5,11,0x6e69616d,0,7);
+        gpu_op6(p,16,11,17,1,1,1);
+        gpu_op4(p,71,7,11,28);
+        gpu_op4(p,71,14,6,4);
+        gpu_op5(p,72,15,0,35,0);
+        gpu_op3(p,71,15,3);
+        gpu_op4(p,71,8,34,0);
+        gpu_op4(p,71,8,33,0);
+    } else {
+        if stage == 0 {
+            gpu_op11(p,15,0,11,0x6e69616d,0,7,8,9,10,21,22);
+            gpu_op4(p,71,8,11,0);
+            gpu_op4(p,71,9,30,1);
+            gpu_op4(p,71,10,30,0);
+            gpu_op4(p,71,21,30,2);
+            gpu_op4(p,71,22,30,1);
+        } else {
+            gpu_op9(p,15,4,11,0x6e69616d,0,7,8,21,43);
+            gpu_op3(p,16,11,7);
+            gpu_op4(p,71,43,11,15);
+            gpu_op4(p,71,8,30,0);
+            gpu_op4(p,71,21,30,1);
+            gpu_op4(p,71,25,34,0);
+            gpu_op4(p,71,25,33,0);
+        }
+        gpu_op4(p,71,7,30,0);
+    }
+    gpu_op2(p,19,1);
+    gpu_op3(p,33,2,1);
+    if stage == 5 {
+        if fp {
+            gpu_op3(p,22,3,32);
+            gpu_op4(p,21,47,32,0);
+            gpu_op4(p,23,4,47,3);
+            gpu_op4(p,43,47,17,0);
+        } else {
+            gpu_op4(p,21,3,32,0);
+            gpu_op4(p,23,4,3,3);
+            gpu_op4(p,43,3,17,0);
+        }
+        gpu_op3(p,29,14,3);
+        gpu_op3(p,30,15,14);
+        gpu_op4(p,32,6,2,15);
+        gpu_op4(p,32,16,2,3);
+        gpu_op4(p,59,6,8,2);
+    } else {
+        gpu_op3(p,22,3,32);
+        gpu_op4(p,23,4,3,4);
+        gpu_op4(p,32,6,3,4);
+        gpu_op4(p,59,6,8,3);
+        gpu_op4(p,23,18,3,3);
+        gpu_op4(p,32,19,1,18);
+        gpu_op4(p,59,19,21,1);
+    }
+    gpu_op4(p,32,5,1,4);
+    gpu_op4(p,59,5,7,1);
+    if stage == 0 {
+        gpu_op4(p,59,5,9,1);
+        gpu_op4(p,59,6,10,3);
+        gpu_op4(p,32,20,3,18);
+        gpu_op4(p,59,20,22,3);
+    }
+    if stage == 4 {
+        // One combined image sampler. UV.z selects textured or solid material.
+        gpu_op4(p,59,5,43,1);
+        gpu_op9(p,25,22,3,1,0,0,0,1,0);
+        gpu_op3(p,27,23,22);
+        gpu_op4(p,32,24,0,23);
+        gpu_op4(p,59,24,25,0);
+        gpu_op4(p,23,26,3,2);
+        gpu_op4(p,43,3,27,0x3f800000);
+        gpu_op7(p,44,4,28,27,27,27,27);
+    }
+    unsafe { (*p).function = true; }
+    gpu_op5(p,54,1,11,0,2);
+    gpu_op2(p,248,12);
+    gpu_op4(p,61,4,13,7);
+    if stage == 5 {
+        if fp {
+            gpu_op5(p,81,47,48,13,0);
+            gpu_op4(p,112,3,30,48);
+            gpu_op6(p,65,16,31,8,17,48);
+        } else {
+            gpu_op5(p,81,3,30,13,0);
+            gpu_op6(p,65,16,31,8,17,30);
+        }
+        gpu_op4(p,61,3,32,31);
+    } else {
+        if stage == 0 {
+            gpu_op4(p,61,4,33,9);
+            gpu_op3(p,62,10,33);
+            gpu_op4(p,61,18,34,21);
+            gpu_op3(p,62,22,34);
+        } else {
+            gpu_op4(p,61,4,44,43);
+            gpu_op4(p,61,23,33,25);
+            gpu_op4(p,61,18,34,21);
+            gpu_op7(p,79,26,35,34,34,0,1);
+            gpu_op5(p,87,4,36,33,35);
+            gpu_op5(p,81,3,37,34,2);
+            gpu_op5(p,131,4,38,36,28);
+            gpu_op5(p,142,4,39,38,37);
+            gpu_op5(p,129,4,40,39,28);
+            gpu_op5(p,133,4,41,13,40);
+        }
+    }
+}
+
+fn gpu_char(p: *mut GpuParser) -> u8 {
+    unsafe {
+        if (*p).at >= (*p).length { return 0; }
+        return *(*p).text.add((*p).at);
+    }
+}
+
+fn gpu_skip(p: *mut GpuParser) {
+    unsafe {
+        while (*p).at < (*p).length {
+            let c = gpu_char(p);
+            if c == 32 || c == 9 || c == 10 || c == 13 { (*p).at += 1; continue; }
+            if c == 47 && (*p).at+1 < (*p).length && *(*p).text.add((*p).at+1) == 47 {
+                while (*p).at < (*p).length && gpu_char(p) != 10 { (*p).at += 1; }
+                continue;
+            }
+            break;
+        }
+    }
+}
+
+fn gpu_letter(c: u8) -> bool {
+    return c == 95 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+}
+
+fn gpu_digit(c: u8) -> bool { return c >= 48 && c <= 57; }
+
+fn gpu_take(p: *mut GpuParser,s: *const u8) -> bool {
+    gpu_skip(p);
+    unsafe {
+        let mut i: usize = 0;
+        while *s.add(i) != 0 {
+            if (*p).at+i >= (*p).length || *(*p).text.add((*p).at+i) != *s.add(i) { return false; }
+            i += 1;
+        }
+        if i > 0 && gpu_letter(*s) && (*p).at+i < (*p).length {
+            let c = *(*p).text.add((*p).at+i);
+            if gpu_letter(c) || gpu_digit(c) { return false; }
+        }
+        (*p).at += i;
+        return true;
+    }
+}
+
+fn gpu_expect(p: *mut GpuParser,s: *const u8) {
+    unsafe { if !(*p).failed && !gpu_take(p,s) { (*p).failed = true; } }
+}
+
+fn gpu_ident(p: *mut GpuParser) -> GpuVar {
+    gpu_skip(p);
+    unsafe {
+        let start = (*p).at;
+        if !gpu_letter(gpu_char(p)) { (*p).failed = true; }
+        while gpu_letter(gpu_char(p)) || gpu_digit(gpu_char(p)) { (*p).at += 1; }
+        return GpuVar { start: start,length: (*p).at-start,id: 0 };
+    }
+}
+
+fn gpu_lookup(p: *mut GpuParser,v0: GpuVar) -> u32 {
+    unsafe {
+        let mut i: usize = 0;
+        while i < (*p).used {
+            let item = *(*p).symbols.add(i);
+            if item.length == v0.length {
+                let mut j: usize = 0;
+                while j < item.length && *(*p).text.add(item.start+j) == *(*p).text.add(v0.start+j) { j += 1; }
+                if j == item.length { return item.id; }
+            }
+            i += 1;
+        }
+        return 0;
+    }
+}
+
+fn gpu_bind(p: *mut GpuParser,name: GpuVar,id: u32) {
+    unsafe {
+        if (*p).used >= 128 || gpu_lookup(p,name) != 0 { (*p).failed = true; return; }
+        let mut entry = name;
+        entry.id = id;
+        *(*p).symbols.add((*p).used) = entry;
+        (*p).used += 1;
+    }
+}
+
+fn gpu_number(p: *mut GpuParser) -> u32 {
+    unsafe {
+        let mut n: u64 = 0;
+        while gpu_digit(gpu_char(p)) {
+            n = n*10+((gpu_char(p)-48) as u64);
+            if n > 4294967295 { (*p).failed = true; return 0; }
+            (*p).at += 1;
+        }
+        let mut bits = n as u32;
+        if (*p).floating {
+            let mut f = n as f64;
+            if gpu_char(p) == 46 {
+                (*p).at += 1;
+                let mut scale0 = 0.1;
+                if !gpu_digit(gpu_char(p)) { (*p).failed = true; }
+                while gpu_digit(gpu_char(p)) {
+                    f += ((gpu_char(p)-48) as f64)*scale0;
+                    scale0 *= 0.1;
+                    (*p).at += 1;
+                }
+            }
+            let value = f as f32;
+            bits = *((&value as *const f32) as *const u32);
+        }
+        let id = gpu_id(p);
+        (*p).function = false;
+        gpu_op4(p,43,3,id,bits);
+        (*p).function = true;
+        return id;
+    }
+}
+
+fn gpu_rank(c: u8,integer: bool) -> i32 {
+    if c == 42 || (!integer && c == 47) { return 6; }
+    if c == 43 || c == 45 { return 5; }
+    if integer {
+        if c == 38 { return 3; }
+        if c == 94 { return 2; }
+        if c == 124 { return 1; }
+    }
+    return 0;
+}
+
+fn gpu_math(p: *mut GpuParser) -> u32 {
+    if gpu_take(p,b"sin\0".as_ptr()) { return 13; }
+    if gpu_take(p,b"cos\0".as_ptr()) { return 14; }
+    if gpu_take(p,b"abs\0".as_ptr()) { return 4; }
+    if gpu_take(p,b"sqrt\0".as_ptr()) { return 31; }
+    if gpu_take(p,b"floor\0".as_ptr()) { return 8; }
+    if gpu_take(p,b"fract\0".as_ptr()) { return 10; }
+    if gpu_take(p,b"min\0".as_ptr()) { return 37; }
+    if gpu_take(p,b"max\0".as_ptr()) { return 40; }
+    return 0;
+}
+
+fn gpu_expr(p: *mut GpuParser,min_rank: i32,depth: i32) -> u32 {
+    unsafe {
+        if depth > 48 || (*p).failed { (*p).failed = true; return 0; }
+        gpu_skip(p);
+        let integer = !(*p).floating;
+        let mut left: u32 = 0;
+        if gpu_take(p,b"(\0".as_ptr()) {
+            left = gpu_expr(p,1,depth+1);
+            gpu_expect(p,b")\0".as_ptr());
+        } else {
+            if !integer && gpu_take(p,b"-\0".as_ptr()) {
+                let x = gpu_expr(p,7,depth+1);
+                left = gpu_id(p);
+                gpu_op4(p,127,3,left,x);
+            } else {
+                if gpu_digit(gpu_char(p)) { left = gpu_number(p); }
+                else {
+                    let saved = (*p).at;
+                    let mut math: u32 = 0;
+                    if !integer { math = gpu_math(p); }
+                    if math != 0 && gpu_take(p,b"(\0".as_ptr()) {
+                        let x = gpu_expr(p,1,depth+1);
+                        left = gpu_id(p);
+                        if math >= 37 {
+                            gpu_expect(p,b",\0".as_ptr());
+                            let y = gpu_expr(p,1,depth+1);
+                            gpu_op7(p,12,3,left,42,math,x,y);
+                        } else { gpu_op6(p,12,3,left,42,math,x); }
+                        gpu_expect(p,b")\0".as_ptr());
+                    } else {
+                        (*p).at = saved;
+                        left = gpu_lookup(p,gpu_ident(p));
+                        if left == 0 { (*p).failed = true; }
+                    }
+                }
+            }
+        }
+        while !(*p).failed {
+            gpu_skip(p);
+            let c = gpu_char(p);
+            let rank = gpu_rank(c,integer);
+            if rank < min_rank { break; }
+            (*p).at += 1;
+            let right = gpu_expr(p,rank+1,depth+1);
+            let mut opcode: u32 = 128;
+            if c == 45 { opcode = 130; }
+            if c == 42 { opcode = 132; }
+            if c == 47 { opcode = 135; }
+            if c == 38 { opcode = 199; }
+            if c == 94 { opcode = 198; }
+            if c == 124 { opcode = 197; }
+            if !integer { opcode += 1; }
+            let result = gpu_id(p);
+            gpu_op5(p,opcode,3,result,left,right);
+            left = result;
+        }
+        return left;
+    }
+}
+
+fn gpu_parse(p: *mut GpuParser) {
+    unsafe {
+        gpu_expect(p,b"fn\0".as_ptr());
+        if gpu_take(p,b"compute\0".as_ptr()) { (*p).stage = 5; }
+        else {
+            if gpu_take(p,b"vertex\0".as_ptr()) { (*p).stage = 0; }
+            else { gpu_expect(p,b"fragment\0".as_ptr()); (*p).stage = 4; }
+        }
+        (*p).floating = true;
+        if (*p).stage == 5 {
+            let saved = (*p).at;
+            gpu_expect(p,b"(\0".as_ptr());
+            gpu_ident(p);
+            gpu_expect(p,b":\0".as_ptr());
+            (*p).floating = gpu_take(p,b"f32\0".as_ptr());
+            (*p).at = saved;
+        }
+        gpu_preamble(p,(*p).stage);
+        let integer = !(*p).floating;
+        gpu_expect(p,b"(\0".as_ptr());
+        let mut i: u32 = 0;
+        while i < 4 && !(*p).failed {
+            if i != 0 { gpu_expect(p,b",\0".as_ptr()); }
+            let name = gpu_ident(p);
+            gpu_expect(p,b":\0".as_ptr());
+            if (*p).stage == 5 {
+                if integer { gpu_expect(p,b"u32\0".as_ptr()); } else { gpu_expect(p,b"f32\0".as_ptr()); }
+                gpu_bind(p,name,30+2*i);
+                if i == 1 { break; }
+            } else {
+                gpu_expect(p,b"f32\0".as_ptr());
+                let id = gpu_id(p);
+                let mut input: u32 = 13;
+                if (*p).stage == 4 { input = 41; }
+                gpu_op5(p,81,3,id,input,i);
+                gpu_bind(p,name,id);
+            }
+            i += 1;
+        }
+        // Optional window-space pixel coordinates after the RGBA channels.
+        if (*p).stage == 4 && gpu_take(p,b",\0".as_ptr()) {
+            let px = gpu_ident(p);
+            gpu_expect(p,b":\0".as_ptr());
+            gpu_expect(p,b"f32\0".as_ptr());
+            gpu_expect(p,b",\0".as_ptr());
+            let py = gpu_ident(p);
+            gpu_expect(p,b":\0".as_ptr());
+            gpu_expect(p,b"f32\0".as_ptr());
+            gpu_op5(p,81,3,45,44,0);
+            gpu_op5(p,81,3,46,44,1);
+            gpu_bind(p,px,45);
+            gpu_bind(p,py,46);
+        }
+        gpu_expect(p,b")\0".as_ptr());
+        gpu_expect(p,b"->\0".as_ptr());
+        if integer { gpu_expect(p,b"u32\0".as_ptr()); } else { if (*p).stage == 5 { gpu_expect(p,b"f32\0".as_ptr()); } else { gpu_expect(p,b"Vec4\0".as_ptr()); } }
+        gpu_expect(p,b"{\0".as_ptr());
+        while !(*p).failed && gpu_take(p,b"let\0".as_ptr()) {
+            let name = gpu_ident(p);
+            if gpu_take(p,b":\0".as_ptr()) {
+                if integer { gpu_expect(p,b"u32\0".as_ptr()); } else { gpu_expect(p,b"f32\0".as_ptr()); }
+            }
+            gpu_expect(p,b"=\0".as_ptr());
+            let result = gpu_expr(p,1,0);
+            gpu_bind(p,name,result);
+            gpu_expect(p,b";\0".as_ptr());
+        }
+        gpu_expect(p,b"return\0".as_ptr());
+        if (*p).stage == 5 {
+            let result = gpu_expr(p,1,0);
+            gpu_op3(p,62,31,result);
+        } else {
+            gpu_expect(p,b"vec4\0".as_ptr());
+            gpu_expect(p,b"(\0".as_ptr());
+            let a = gpu_expr(p,1,0);
+            gpu_expect(p,b",\0".as_ptr());
+            let b = gpu_expr(p,1,0);
+            gpu_expect(p,b",\0".as_ptr());
+            let c = gpu_expr(p,1,0);
+            gpu_expect(p,b",\0".as_ptr());
+            let d = gpu_expr(p,1,0);
+            gpu_expect(p,b")\0".as_ptr());
+            let vec = gpu_id(p);
+            gpu_op7(p,80,4,vec,a,b,c,d);
+            gpu_op3(p,62,8,vec);
+        }
+        gpu_expect(p,b";\0".as_ptr());
+        gpu_expect(p,b"}\0".as_ptr());
+        gpu_skip(p);
+        if (*p).at != (*p).length { (*p).failed = true; }
+        gpu_op1(p,253);
+        gpu_op1(p,56);
+    }
+}
+
+// Source is borrowed for this call. Release a successful result exactly once.
+pub fn compile_gpu(source: *const u8,length: usize) -> GpuCode {
+    let mut result = GpuCode { words: 0 as *mut u32,count: 0,error: 0,stage: 0,floating: false };
+    if length == 0 || length > 65536 || (source as usize) == 0 { return result; }
+    let mut parser = GpuParser { text: source,at: 0,length: length,stage: 0,failed: false,floating: false,
+        symbols: allocate_bytes(128*24) as *mut GpuVar,used: 0,next: 64,
+        words: allocate_bytes(65536) as *mut u32,head: 0,body: 4096,function: false };
+    if (parser.symbols as usize) != 0 && (parser.words as usize) != 0 {
+        gpu_parse(&mut parser);
+        result.error = parser.at;
+        if !parser.failed {
+            result.words = parser.words;
+            result.stage = parser.stage;
+            result.floating = parser.floating;
+            result.count = parser.head;
+            unsafe {
+                *result.words.add(3) = parser.next+1;
+                let mut j: usize = 4096;
+                while j < parser.body {
+                    *result.words.add(result.count) = *parser.words.add(j);
+                    result.count += 1;
+                    j += 1;
+                }
+            }
+        }
+    }
+    if (parser.symbols as usize) != 0 { free_bytes(parser.symbols as *mut u8); }
+    if result.count == 0 && (parser.words as usize) != 0 { free_bytes(parser.words as *mut u8); }
+    return result;
+}
+
+pub fn release_gpu(code: *mut GpuCode) {
+    unsafe {
+        if (*code).count != 0 { free_bytes((*code).words as *mut u8); }
+        (*code).words = 0 as *mut u32;
+        (*code).count = 0;
+    }
+}

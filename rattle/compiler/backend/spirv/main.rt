@@ -1,0 +1,20 @@
+fn main() -> i32 {
+    unsafe {
+        let input = fopen(b"shader.rt\0".as_ptr(),b"rb\0".as_ptr());
+        if input == 0 { return 1; }
+        let bytes = allocate_bytes(65537);
+        if (bytes as usize) == 0 { fclose(input); return 2; }
+        let n = fread(bytes,1,65537,input);
+        fclose(input);
+        let mut code = compile_gpu(bytes,n);
+        free_bytes(bytes);
+        if code.count == 0 { return 3; }
+        let output = fopen(b"shader.spv\0".as_ptr(),b"wb\0".as_ptr());
+        if output == 0 { release_gpu(&mut code); return 4; }
+        let ok = fwrite(code.words as *const u8,4,code.count,output) == code.count;
+        let status = fclose(output);
+        release_gpu(&mut code);
+        if !ok || status != 0 { return 5; }
+        return 0;
+    }
+}

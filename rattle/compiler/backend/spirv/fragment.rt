@@ -1,0 +1,4 @@
+fn fragment(r: f32, g: f32, b: f32, a: f32, x: f32, y: f32) -> Vec4 {
+    let wave = 0.5 + 0.5 * sin(x * 0.05 + cos(y * 0.03) * 4.0);
+    return vec4(r * wave, g, max(0.15, b), a);
+}

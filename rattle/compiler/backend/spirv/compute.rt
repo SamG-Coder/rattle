@@ -1,0 +1,4 @@
+fn compute(index: u32, value: u32) -> u32 {
+    let scaled = value * 3 + index;
+    return scaled ^ 85;
+}
