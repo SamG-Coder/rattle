@@ -1,5 +1,27 @@
 # Rattle
 
+## GPU programming in this fork
+
+This fork includes an experimental [Rattle to SPIR-V compiler](rattle/compiler/backend/spirv/README.md)
+and a [Windows host backend](rattle/compiler/backend/windows).
+Write vertex, fragment and compute entry points in Rattle and run them
+with [RattleSnake](https://github.com/SamG-Coder/RattleSnake).
+
+```rattle
+fn compute(i: f32, value: f32) -> f32 {
+    return sqrt(value) + i * 0.5;
+}
+```
+
+[Build the compiler and validate a shader](rattle/compiler/backend/spirv/README.md#build-and-validate)
+or [run the Aurora example](https://github.com/SamG-Coder/RattleSnake-Demos#run-on-windows).
+The GPU target supports a numeric subset of the language and does not
+perform the verification described in the upstream documentation below.
+
+![Aurora rendered by RattleSnake using Rattle shaders](https://raw.githubusercontent.com/SamG-Coder/RattleSnake-Demos/main/screenshots/aurora.png)
+
+## Upstream project
+
 Research preview. Not maintained and not accepting contributions.
 
 > [!WARNING]
