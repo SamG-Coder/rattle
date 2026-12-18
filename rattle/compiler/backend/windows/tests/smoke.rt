@@ -1,0 +1,28 @@
+#[derive(Clone, Copy)]
+struct Pixel {
+    depth: f64,
+    color: u32,
+}
+
+fn hit(p: *mut Pixel, z: f64, rgb: u32) {
+    unsafe {
+        if z < (*p).depth {
+            (*p).depth = z;
+            (*p).color = rgb;
+        }
+    }
+}
+
+fn main() -> i32 {
+    let mut p = Pixel { depth: 10.0, color: 0 };
+    let mut i: i32 = 4;
+    while i > 0 {
+        hit(&mut p, i as f64, (i as u32) << 2);
+        i -= 1;
+    }
+    hit(&mut p, 5.0, 99);
+    if p.color != 4 || p.depth != 1.0 {
+        return 2;
+    }
+    return 0;
+}

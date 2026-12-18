@@ -1,0 +1,196 @@
+-- Experimental x86_64-windows backend. Consume the same grammar as stage 0.
+-- AnTT normalizes the result to text. Clang handles layout, instruction
+-- selection, the Microsoft x64 calling convention and COFF relocations.
+from Prim.Native.Nat use Ordering
+from Prim.Native.String use String, compare, ◌++◌
+from Rattle.base.specs.Text use Text
+from Rattle.syntax.specs.Ast use Ast, Sort
+use Rattle.syntax.specs.Grammar
+from Rattle.syntax.types use
+    token-TokenKind, Plus, Minus, Star, Slash, Percent, PlusEq, MinusEq, StarEq,
+    SlashEq, PercentEq, Eq, EqEq, Ne, Lt, Le, Gt, Ge, And, Or, Caret, Shl, Shr,
+    AndEq, OrEq, CaretEq, ShlEq, ShrEq, AndAnd, OrOr, Bang
+from RattleLemmas.Text use codes, text_of
+from native.Bool use eqb
+from std.Bool use Bool, true, false, ◌&&◌
+from std.List use ◌∷◌
+from std.Option use none, some
+
+abbrev bad : String
+bad = "\n#error unsupported_Rattle_Win64_syntax\n"
+
+abbrev op : token-TokenKind → String
+op Plus = "+"
+op Minus = "-"
+op Star = "*"
+op Slash = "/"
+op Percent = "%"
+op PlusEq = "+="
+op MinusEq = "-="
+op StarEq = "*="
+op SlashEq = "/="
+op PercentEq = "%="
+op Eq = "="
+op EqEq = "=="
+op Ne = "!="
+op Lt = "<"
+op Le = "<="
+op Gt = ">"
+op Ge = ">="
+op And = "&"
+op Or = "|"
+op Caret = "^"
+op Shl = "<<"
+op Shr = ">>"
+op AndEq = "&="
+op OrEq = "|="
+op CaretEq = "^="
+op ShlEq = "<<="
+op ShrEq = ">>="
+op AndAnd = "&&"
+op OrOr = "||"
+op Bang = "!"
+op _ = bad
+
+abbrev type_name : Ast Sort.path → String
+type_name (Ast.plain_path (Ast.cons (Ast.plain_segment n Ast.nil) Ast.nil)) = text_of n
+type_name _ = bad
+
+abbrev ty : Ast Sort.type → String
+ty (Ast.named_type path) = type_name path
+ty (Ast.pointer_type _ inner) = ty inner ++ "*"
+ty (Ast.reference_type _ _ inner) = ty inner ++ "*"
+ty _ = bad
+
+abbrev pattern : Ast Sort.pat → String
+pattern (Ast.path_pattern p) = type_name p
+pattern (Ast.binding false _ n) = text_of n
+pattern _ = bad
+
+abbrev returns : Ast (Sort.maybe Sort.type) → String
+returns Ast.none = "void"
+returns (Ast.some t) = ty t
+returns _ = bad
+
+abbrev local : Ast (Sort.maybe Sort.type) → String
+local Ast.none = "__auto_type"
+local (Ast.some t) = ty t
+local _ = bad
+
+abbrev sep : {s : Sort} → Ast (Sort.many s) → String
+sep Ast.nil = ""
+sep (Ast.cons (Ast.evaluate _ _) _) = ""
+sep (Ast.cons (Ast.let_statement _ _ _ _) _) = ""
+sep (Ast.cons (Ast.real_field _ _ _ _ _) _) = ""
+sep _ = ", "
+
+abbrev is_name : Text → String → Bool
+is_name a b = elim (compare (text_of a) b) [ Ordering.eq ↦ true | _ ↦ false ]
+
+abbrev pointer_call : String → Text → String → String
+pointer_call base method offset = elim (is_name method "add") [
+  | true ↦ "(" ++ base ++ " + " ++ offset ++ ")"
+  | false ↦ bad
+]
+
+-- All expressions are parenthesized where precedence differs. This target
+-- requires explicit return statements and has no implicit drop glue.
+abbrev emit : {s : Sort} → Ast s → String
+emit Ast.nil = ""
+emit (Ast.cons a rest) = emit a ++ sep rest ++ emit rest
+emit Ast.none = ""
+emit (Ast.some a) = emit a
+emit (Ast.pattern_parameter p (Ast.some t)) = ty t ++ " " ++ pattern p
+emit (Ast.named p) = type_name p
+emit (Ast.literal t) = text_of t
+emit (Ast.unary k a) = "(" ++ op k ++ emit a ++ ")"
+emit (Ast.borrow _ a) = "(&" ++ emit a ++ ")"
+emit (Ast.raw_borrow _ a) = "(&" ++ emit a ++ ")"
+emit (Ast.binary a k b) = "(" ++ emit a ++ " " ++ op k ++ " " ++ emit b ++ ")"
+emit (Ast.cast a t) = "((" ++ ty t ++ ")" ++ emit a ++ ")"
+emit (Ast.call f args) = emit f ++ "(" ++ emit args ++ ")"
+emit (Ast.method_call base (Ast.plain_segment method Ast.nil) (Ast.cons offset Ast.nil)) =
+    pointer_call (emit base) method (emit offset)
+emit (Ast.method_call (Ast.literal (prefix ∷ rest)) (Ast.plain_segment method Ast.nil) Ast.nil) =
+    elim (eqb prefix 98 && is_name method "as_ptr") [
+      | true ↦ "((u8*)" ++ text_of rest ++ ")"
+      | false ↦ bad
+    ]
+emit (Ast.field a field) = emit a ++ "." ++ text_of field
+emit (Ast.field_value field a) = "." ++ text_of field ++ "=" ++ emit a
+emit (Ast.struct p fields Ast.none) = "((" ++ type_name p ++ "){" ++ emit fields ++ "})"
+emit (Ast.return a) = "return " ++ emit a
+emit (Ast.break none Ast.none) = "break"
+emit (Ast.continue none) = "continue"
+emit (Ast.if_else cond yes_branch Ast.none) =
+    "if (" ++ emit cond ++ ") {\n" ++ emit yes_branch ++ "}"
+emit (Ast.if_else cond yes_branch (Ast.some no_branch)) =
+    "if (" ++ emit cond ++ ") {\n" ++ emit yes_branch ++ "} else " ++ emit no_branch
+emit (Ast.while none cond body) = "while (" ++ emit cond ++ ") {\n" ++ emit body ++ "}"
+emit (Ast.loop none body) = "for (;;) {\n" ++ emit body ++ "}"
+emit (Ast.block body) = "{\n" ++ emit body ++ "}"
+emit (Ast.unsafe body) = "{\n" ++ emit body ++ "}"
+emit (Ast.evaluate a _) = emit a ++ ";\n"
+emit (Ast.let_statement p t (Ast.some value) Ast.none) =
+    local t ++ " " ++ pattern p ++ " = " ++ emit value ++ ";\n"
+emit (Ast.real_field Ast.nil _ false (some name) t) = ty t ++ " " ++ text_of name ++ ";\n"
+emit _ = bad
+
+abbrev params : Ast (Sort.many Sort.parameter) → String
+params Ast.nil = "void"
+params ps = emit ps
+
+abbrev decl : Ast Sort.declaration → String
+decl (Ast.function_item none name Ast.nil ps out Ast.nil Ast.nil body) =
+    let signature = returns out ++ " " ++ text_of name ++ "(" ++ params ps ++ ")" in
+    elim body [
+      | none ↦ "extern " ++ signature ++ ";\n"
+      | some source ↦ signature ++ " {\n" ++
+          (elim (Grammar.body source) [
+            | some code ↦ emit code
+            | none ↦ "\n#error invalid_function_body\n"
+          ]) ++ "}\n"
+    ]
+decl (Ast.struct_item name Ast.nil Ast.nil (Ast.named_fields fields)) =
+    "typedef struct {\n" ++ emit fields ++ "} " ++ text_of name ++ ";\n"
+decl (Ast.const_item name t (Ast.some value)) =
+    "static const " ++ ty t ++ " " ++ text_of name ++ " = " ++ emit value ++ ";\n"
+decl _ = bad
+
+abbrev layout : Ast (Sort.many Sort.attribute) → String
+layout Ast.nil = ""
+layout (Ast.cons (Ast.attribute_named false n Ast.none args) rest) =
+    elim (compare (text_of n ++ "(" ++ emit args ++ ")") "derive(Clone, Copy)") [
+      | Ordering.eq ↦ layout rest
+      | _ ↦ elim (compare (text_of n ++ "(" ++ emit args ++ ")") "repr(C)") [
+          | Ordering.eq ↦ layout rest
+          | _ ↦ bad
+        ]
+    ]
+layout _ = bad
+
+abbrev items : Ast (Sort.many Sort.item) → String
+items Ast.nil = ""
+items (Ast.cons (Ast.declared Ast.nil _ _ (Ast.extern_block abi more)) rest) =
+    elim (is_name abi "\"C\"") [ true ↦ items more ++ items rest | false ↦ bad ]
+items (Ast.cons (Ast.declared attrs _ _ (Ast.struct_item n Ast.nil Ast.nil parts)) rest) =
+    layout attrs ++ decl (Ast.struct_item n Ast.nil Ast.nil parts) ++ items rest
+items (Ast.cons (Ast.declared Ast.nil _ _ d) rest) = decl d ++ items rest
+items _ = bad
+
+-- Scalar widths and pointer sizes for the Windows LLP64 data model.
+abbrev pub prelude : String
+prelude =
+    "typedef signed char i8; typedef unsigned char u8;\n" ++
+    "typedef short i16; typedef unsigned short u16;\n" ++
+    "typedef int i32; typedef unsigned int u32;\n" ++
+    "typedef long long i64, isize; typedef unsigned long long u64, usize;\n" ++
+    "typedef float f32; typedef double f64; typedef _Bool bool;\n" ++
+    "enum { false = 0, true = 1 };\n" ++
+    "_Static_assert(sizeof(void*) == 8 && sizeof(long) == 4, \"Win64 required\");\n"
+
+abbrev pub compile : String → String
+compile s = elim (Grammar.file (codes s)) [
+  | none ↦ "\n#error invalid_Rattle_file\n"
+  | some tree ↦ items tree
+]
